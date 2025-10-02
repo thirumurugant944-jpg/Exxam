@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>AI-Powered Smart Exam Generator</title>
+<style>
+body { font-family: 'Segoe UI', sans-serif; background: #f0f4f8; margin:0; padding:0; display:flex; flex-direction:column; align-items:center; color:#2c3e50;}
+h1 { margin-top:30px; font-size:1.8em; text-align:center; color: #34495e;}
+/* New control panel styling */
+.controls { display: flex; flex-wrap: wrap; justify-content: center; width: 90%; max-width: 650px; margin-bottom: 15px; padding: 10px; border-radius: 10px; background: #ecf0f1; box-shadow: 0 2px 5px rgba(0,0,0,0.1);}
+.control-group { margin: 5px 15px; text-align: left;}
+.control-group label { display: block; margin-bottom: 5px; font-weight: 600; font-size: 0.9em;}
+.control-group input[type=number], .control-group select { padding: 8px; border-radius: 6px; border: 1px solid #bdc3c7; width: 100px; font-size: 0.9em;}
+textarea { width:90%; max-width:650px; height:150px; margin:20px 0 10px 0; padding:12px; border-radius:10px; border:1px solid #ccc; font-size:1em; resize:none; box-shadow:0 2px 5px rgba(0,0,0,0.1);}
+button { padding:12px 25px; margin:10px 5px; border:none; border-radius:8px; font-size:1em; cursor:pointer; color:white; transition:0.3s; font-weight: 600;}
+#generateBtn { background:#2980b9;} #generateBtn:hover { background:#1f6090;}
+#submitBtn { background:#27ae60;} #submitBtn:hover { background:#1f7a4f;}
+#pdfBtn { background:#8e44ad;} #pdfBtn:hover { background:#6b338d;}
+.question { background:white; margin:15px 0; padding:20px; width:90%; max-width:650px; border-radius:12px; box-shadow:0 4px 10px rgba(0,0,0,0.1); transition:transform 0.2s; border-left: 5px solid #3498db;}
+.question:hover { transform: translateY(-2px);}
+.option { margin-left:25px; margin-top:8px; font-size:1em;}
+.correct { color:#27ae60; font-weight:bold; margin-top:10px; padding: 5px; background: #e8f5e9; border-radius: 5px;}
+.incorrect { color:#c0392b; font-weight:bold; margin-top:10px; padding: 5px; background: #fbe9e7; border-radius: 5px;}
+.score { font-size:1.4em; margin:20px 0; padding: 10px 20px; font-weight:bold; color:white; background: #34495e; border-radius: 10px;}
+input[type=text] { padding:8px; width:90%; margin-top:10px; border-radius: 5px; border: 1px solid #bdc3c7;}
+</style>
+</head>
+<body>
+<h1>AI-Powered Smart Exam Generator</h1>
+
+<div class="controls">
+    <div class="control-group">
+        <label for="numQuestions">Max Questions:</label>
+        <input type="number" id="numQuestions" value="10" min="1" max="50">
+    </div>
+    <div class="control-group">
+        <label for="mcqWeight">MCQ Weight (%)</label>
+        <input type="number" id="mcqWeight" value="60" min="0" max="100">
+    </div>
+</div>
+
+<textarea id="inputText" placeholder="Paste your study notes here (e.g., 'Photosynthesis is the process where plants convert light energy into chemical energy. This primarily occurs in the chloroplasts. Glucose and oxygen are the main products. Lack of water can severely limit the reaction.')."></textarea><br>
+
+<button id="generateBtn" onclick="generateExam()">Generate Exam</button>
+<button id="submitBtn" onclick="submitAnswers()" style="display:none;">Submit Answers</button>
+<button id="pdfBtn" onclick="exportPDF()" style="display:none;">Export as PDF</button>
+
+<div id="output"></div>
+<div id="score"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+// Global array to store all question details for grading and export
+let questionObjects = [];
+
+// ---------------- AI Logic (Enhanced) ----------------
+
+// Extract key concepts (simple implementation, but effective)
+function extractConcepts(sentence){
+    const stopwords=["the","and","with","from","that","this","which","then","these","about","have","your","been","will","for","are","was","were","has","can","not","but","you","they","their","is","of","a","an"];
+    // Increase minimum word length to 4 for better concepts
+    const words=sentence.split(/\s+/).filter(w=>w.length>4 && !stopwords.includes(w.toLowerCase()));
+    return [...new Set(words)];
+}
+
+// Generate distractors for a specific answer
+function getDistractors(answer, paragraphWords){
+    let distractors=[];
+    // Filter out the correct answer and any similar words
+    let candidates=paragraphWords.filter(w=>w.toLowerCase()!==answer.toLowerCase() && !w.toLowerCase().includes(answer.toLowerCase()) && w.length>4);
+    // Remove duplicates
+    candidates = [...new Set(candidates)];
+    
+    // Select 3 random distractors
+    while(distractors.length<3 && candidates.length>0){
+        let idx=Math.floor(Math.random()*candidates.length);
+        let pick=candidates[idx];
+        if(!distractors.includes(pick)) distractors.push(pick);
+        candidates.splice(idx,1);
+    }
+    return distractors;
+}
+
+// Generate a set of question templates
+function generateQuestion(sentence, keyword, paragraphWords){
+    const qTemplates=[
+        // MCQ 1: Definition/Role (Answer is the keyword)
+        {
+            type:'MCQ', 
+            text:`Which term is defined by this context: ${sentence}?`,
+            answer: keyword // The question asks for the keyword
+        },
+        // MCQ 2: Missing component (Answer is the keyword)
+        {
+            type:'MCQ', 
+            text:`In the process described, what acts as the ${Math.random() > 0.5 ? 'main component' : 'critical factor'}?`,
+            answer: keyword 
+        },
+        // Fill 1: Fill-in-the-blank (Answer is the keyword)
+        {
+            type:'Fill', 
+            text:`Fill in the blank: "${sentence.replace(keyword,'_____')}"`,
+            answer: keyword 
+        },
+        // Open-Ended 1: Explanation/Function (Answer is the rest of the sentence or a definition)
+        {
+            type:'Open', 
+            text:`Briefly explain the function or role of "${keyword}" as described in the text.`,
+            // Simple answer: the part of the sentence not including the keyword
+            answer: sentence.replace(new RegExp(keyword, 'gi'), '...').trim().replace(/\s*...\s*/g, ' ').slice(0, 100).trim()
+        },
+    ];
+
+    // Pick a random template and ensure unique selection for diversity
+    const chosenTemplates = qTemplates.sort(() => Math.random() - 0.5).slice(0, 2);
+    return chosenTemplates;
+}
+
+/**
+ * Main function to generate the exam
+ */
+function generateExam(){
+    const text=document.getElementById("inputText").value;
+    const output=document.getElementById("output");
+    output.innerHTML="";
+    document.getElementById("score").innerHTML="";
+    
+    // Reset global state
+    questionObjects=[];
+    
+    document.getElementById("submitBtn").style.display="none";
+    document.getElementById("pdfBtn").style.display="none";
+
+    if(!text.trim()){ output.innerHTML="<p>Enter some notes!</p>"; return; }
+
+    // Get user preferences
+    const maxQuestions = parseInt(document.getElementById("numQuestions").value) || 10;
+    const mcqWeight = parseInt(document.getElementById("mcqWeight").value) || 60;
+    const sentences=text.split(/[.?!]\s/).filter(s=>s.trim());
+    const paragraphWords=text.split(/\s+/);
+    let questionCount=0;
+    let availableQuestions = [];
+
+    // Stage 1: Generate all possible questions from the text
+    sentences.forEach((s, sIndex)=>{
+        const keywords=extractConcepts(s);
+        if(keywords.length===0) return;
+
+        keywords.forEach(keyword=>{
+            const qObjs=generateQuestion(s, keyword, paragraphWords);
+            qObjs.forEach(qObj => {
+                // If it's an MCQ, prepare the options
+                if(qObj.type === 'MCQ'){
+                    let options=getDistractors(qObj.answer, paragraphWords);
+                    options.push(qObj.answer);
+                    options.sort(()=>Math.random()-0.5);
+                    qObj.options = options;
+                }
+                
+                availableQuestions.push(qObj);
+            });
+        });
+    });
+
+    // Stage 2: Select questions based on user preferences (max count and type weight)
+    availableQuestions.sort(()=>Math.random()-0.5); // Shuffle all
+    
+    let finalQuestions = [];
+    let mcqCount = 0;
+    const targetMCQCount = Math.round(maxQuestions * (mcqWeight / 100));
+
+    // Prioritize MCQs up to the target weight
+    availableQuestions.forEach(q => {
+        if(finalQuestions.length < maxQuestions){
+            if(q.type === 'MCQ' && mcqCount < targetMCQCount){
+                finalQuestions.push(q);
+                mcqCount++;
+            } else if (q.type !== 'MCQ') {
+                finalQuestions.push(q);
+            }
+        }
+    });
+
+    // If still under maxQuestions, fill with remaining MCQs
+    availableQuestions.forEach(q => {
+        if(finalQuestions.length < maxQuestions && !finalQuestions.includes(q) && q.type === 'MCQ'){
+            finalQuestions.push(q);
+        }
+    });
+
+    // Ensure we don't exceed maxQuestions
+    finalQuestions = finalQuestions.slice(0, maxQuestions);
+
+
+    // Stage 3: Render the final selected questions
+    finalQuestions.forEach((qObj, index)=>{
+        const qDiv=document.createElement("div");
+        qDiv.className="question";
+        qDiv.innerHTML=`<b>Q${index+1}:</b> ${qObj.text}<br>`;
+        
+        qObj.qIndex = index; // Store the render index
+        questionObjects.push(qObj); // Add to global list
+
+        if(qObj.type==='MCQ'){
+            qObj.options.forEach((opt,i)=>{
+                qDiv.innerHTML+=`<div class="option">
+                    <input type="radio" name="q${index}" value="${opt}" id="q${index}_${i}">
+                    <label for="q${index}_${i}">${opt}</label>
+                </div>`;
+            });
+        } else { // Fill or Open
+            qDiv.innerHTML+=`<input type="text" id="q${index}_fill">`;
+        }
+        
+        output.appendChild(qDiv);
+        questionCount++;
+    });
+
+
+    if(questionCount>0){
+        document.getElementById("submitBtn").style.display="inline-block";
+        document.getElementById("pdfBtn").style.display="inline-block";
+    } else {
+        output.innerHTML="<p>Not enough unique concepts found in your notes to generate questions. Please provide more detailed text.</p>";
+    }
+}
+
+/**
+ * Submit answers (Enhanced for different question types)
+ */
+function submitAnswers(){
+    let score=0;
+    questionObjects.forEach(qObj=>{
+        const questionDiv=document.querySelectorAll('.question')[qObj.qIndex];
+        let isCorrect = false;
+        let userAnswer = "";
+
+        if(qObj.type==='MCQ'){
+            const selected=document.querySelector(`input[name="q${qObj.qIndex}"]:checked`);
+            if(selected){
+                userAnswer = selected.value;
+                if(selected.value===qObj.answer){
+                    isCorrect = true;
+                }
+                document.querySelectorAll(`input[name="q${qObj.qIndex}"]`).forEach(inp=>inp.disabled=true);
+            }
+        } else { // Fill or Open
+            const fillInput = document.getElementById(`q${qObj.qIndex}_fill`);
+            userAnswer = fillInput.value.trim();
+            
+            // Simple grading for fill/open: check if the core answer is contained in the user's response
+            // This is still a weak AI point, but better than exact match!
+            if(userAnswer.length > 0 && userAnswer.toLowerCase().includes(qObj.answer.toLowerCase())){
+                isCorrect = true;
+            }
+            fillInput.disabled=true;
+        }
+
+        qObj.userAnswer = userAnswer;
+        qObj.isCorrect = isCorrect;
+
+        // Display results
+        if(isCorrect){
+            questionDiv.innerHTML+=`<div class="correct">✅ Correct! Answer: ${qObj.answer}</div>`; 
+            score++;
+        }
+        else if(qObj.type==='MCQ' && userAnswer === ""){
+             questionDiv.innerHTML+=`<div class="incorrect">No option selected! Correct: ${qObj.answer}</div>`;
+        }
+        else {
+             questionDiv.innerHTML+=`<div class="incorrect">❌ Incorrect! Your Answer: "${userAnswer}". Correct: ${qObj.answer}</div>`;
+        }
+    });
+
+    const totalQuestions = questionObjects.length;
+    document.getElementById("score").innerHTML=`<div class="score">Your Score: ${score} / ${totalQuestions} (${((score/totalQuestions)*100).toFixed(1)}%)</div>`;
+    document.getElementById("submitBtn").style.display="none";
+}
+
+/**
+ * Export to PDF (Enhanced to include answers/score)
+ */
+function exportPDF(){
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF();
+    let y = 10;
+    const pageWidth = doc.internal.pageSize.getWidth();
+
+    // 1. Title
+    doc.setFontSize(18);
+    doc.text("AI-Powered Smart Exam Results", pageWidth / 2, y, { align: 'center' });
+    y += 10;
+    
+    // 2. Score
+    const scoreText = document.getElementById("score").innerText || "Score: N/A";
+    doc.setFontSize(12);
+    doc.setTextColor(52, 73, 94); // Dark blue/gray
+    doc.text(scoreText, pageWidth / 2, y, { align: 'center' });
+    y += 15;
+    
+    doc.setTextColor(0, 0, 0); // Black for questions
+    doc.setFontSize(10);
+    
+    // 3. Questions and Answers
+    questionObjects.forEach((qObj, index) => {
+        const qText = `Q${index+1}: ${qObj.text}`;
+        
+        // Add Question
+        doc.setFont(doc.getFont().fontName, 'bold');
+        let lines = doc.splitTextToSize(qText, 180);
+        doc.text(lines, 10, y);
+        y += lines.length * 6; 
+        
+        // Add User Answer and Correct Answer
+        const status = qObj.isCorrect ? "✅ Correct" : "❌ Incorrect";
+        const userLine = `Your Answer: ${qObj.userAnswer || 'No Answer'}`;
+        const correctLine = `Correct Answer: ${qObj.answer}`;
+
+        doc.setFont(doc.getFont().fontName, 'normal');
+        
+        // Use color for status
+        doc.setTextColor(qObj.isCorrect ? 39 : 192, qObj.isCorrect ? 174 : 57, qObj.isCorrect ? 96 : 43); // Green or Red
+        doc.text(status, 15, y);
+        y += 5;
+        
+        // Print Answers
+        doc.setTextColor(0, 0, 0); // Black
+        doc.text(userLine, 15, y);
+        y += 5;
+        doc.text(correctLine, 15, y);
+        y += 8; // Extra space after question
+
+        if (y > 270) { // Check for page break
+            doc.addPage();
+            y = 10;
+        }
+    });
+
+    doc.save('smart_exam_results.pdf');
+}
+</script>
+</body>
+</html>
